@@ -7,8 +7,8 @@ use components::{
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Rgba, Styled, Window, div, px,
+    AnyElement, App, Context, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Pixels, Rgba, Styled, Window, div, px,
 };
 use store::PlayerModel;
 
@@ -119,6 +119,7 @@ impl NowPlaying {
                 store::artwork_source(artwork, true),
                 darkening,
                 WASH_BLUR,
+                Some(style::radius_xl()),
                 window,
                 cx,
             )
@@ -131,11 +132,13 @@ impl NowPlaying {
             .dont_recommend(false)
             .size(metrics.side, metrics.side_glyph);
 
+        // Every layer rounds itself: GPUI clips children to a rectangle, which would square the corners.
         v_flex()
             .group(GROUP)
             .relative()
             .size_full()
             .overflow_hidden()
+            .rounded(style::radius_xl())
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .children(wash)
@@ -143,6 +146,8 @@ impl NowPlaying {
                 h_flex()
                     .flex_1()
                     .min_h_0()
+                    // Nothing in this row takes a click, so it is the handle a frameless window moves by.
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
                     .items_center()
                     .gap_3()
                     .px_3()
@@ -188,6 +193,7 @@ impl NowPlaying {
                     .top_2()
                     .right_2()
                     .track_focus(&self.restore_focus)
+                    .occlude()
                     .opacity(0.)
                     .group_hover(GROUP, |restore| restore.opacity(1.))
                     .in_focus(|restore| restore.opacity(1.))

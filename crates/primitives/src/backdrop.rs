@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    AnyElement, App, ImageSource, IntoElement, ObjectFit, ParentElement as _, RenderImage, Styled,
-    StyledImage as _, Window, div, img, relative,
+    AnyElement, App, ImageSource, IntoElement, ObjectFit, ParentElement as _, Rems, RenderImage,
+    Styled, StyledImage as _, Window, div, img, relative,
 };
 use store::ambient::Cast;
 
@@ -17,12 +17,18 @@ pub fn wallpaper(
     source: ImageSource,
     darkening: u8,
     blur: u8,
+    corner: Option<Rems>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let scrim = f32::from(darkening.min(95)) / 100.;
     // Overscanned by the blur radius, so the softened edge never shows as a seam.
-    let scale = 1. + f32::from(blur.min(100)) * 0.004;
+    // A rounded surface needs the picture's own corners on its edge; the blur clamps there, so it needs no overscan.
+    let scale = match corner {
+        Some(_) => 1.,
+        None => 1. + f32::from(blur.min(100)) * 0.004,
+    };
+    let corner = corner.unwrap_or_default();
     let inset = (1. - scale) / 2.;
     let picture = |(image, opacity): (Arc<RenderImage>, f32)| {
         img(ImageSource::Render(image))
@@ -32,6 +38,7 @@ pub fn wallpaper(
             .w(relative(scale))
             .h(relative(scale))
             .object_fit(ObjectFit::Cover)
+            .rounded(corner)
             .opacity(opacity)
     };
     let wanted = store::resolve_backdrop(source, blur, window, cx);
@@ -43,6 +50,7 @@ pub fn wallpaper(
         .left_0()
         .size_full()
         .overflow_hidden()
+        .rounded(corner)
         .bg(cx.theme().background)
         .children(from.map(picture))
         .children(light.map(picture))
@@ -52,6 +60,7 @@ pub fn wallpaper(
                 .top_0()
                 .left_0()
                 .size_full()
+                .rounded(corner)
                 .bg(cx.theme().background.opacity(scrim)),
         )
         .into_any_element()
@@ -76,11 +85,11 @@ pub fn layer(
     };
     if !custom.is_empty() {
         let source: ImageSource = std::path::PathBuf::from(custom).into();
-        return Some(wallpaper(source, darkening, blur, window, cx));
+        return Some(wallpaper(source, darkening, blur, None, window, cx));
     }
     if cover {
         let source = store::artwork_source(artwork?, true);
-        return Some(wallpaper(source, darkening, blur, window, cx));
+        return Some(wallpaper(source, darkening, blur, None, window, cx));
     }
     ambient(window, cx)
 }

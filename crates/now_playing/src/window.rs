@@ -6,9 +6,9 @@ use gpui_kit::component::{ActiveTheme as _, Root};
 use gpui_kit::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Global,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
-    Render, Size, Styled, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowControlArea, WindowDecorations, WindowKind, WindowOptions, div, point, px, size,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, Size,
+    Styled, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
+    WindowKind, WindowOptions, div, point, px, size,
 };
 use store::Chrome;
 
@@ -17,7 +17,6 @@ use crate::NowPlaying;
 // The size the mini player is drawn for; it is geometry, not a preference.
 const WIDTH: Pixels = px(380.);
 const HEIGHT: Pixels = px(148.);
-const DRAG_STRIP: Pixels = px(10.);
 // How far the overlay sits from the corner it is anchored to.
 #[cfg(target_os = "linux")]
 const MARGIN: Pixels = px(24.);
@@ -36,17 +35,15 @@ impl Global for MiniHandle {}
 /// The mini window's root: the shared player, drawn at its smallest.
 pub struct MiniWindow {
     player: Entity<NowPlaying>,
-    frameless: bool,
     focus: FocusHandle,
 }
 
 impl MiniWindow {
-    fn new(frameless: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         Self {
             player: cx.new(|cx| NowPlaying::mini(window, cx)),
-            frameless,
             focus,
         }
     }
@@ -75,22 +72,8 @@ impl Render for MiniWindow {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.player.clone())
-            .children(self.frameless.then(drag_strip))
             .children(Root::render_notification_layer(window, cx))
     }
-}
-
-fn drag_strip() -> impl IntoElement {
-    div()
-        .id("mini-drag")
-        .absolute()
-        .top_0()
-        .left_0()
-        .w_full()
-        .h(DRAG_STRIP)
-        .occlude()
-        .window_control_area(WindowControlArea::Drag)
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
 }
 
 fn dimensions() -> Size<Pixels> {
@@ -100,8 +83,12 @@ fn dimensions() -> Size<Pixels> {
 fn options(kind: WindowKind, bounds: Bounds<Pixels>, frameless: bool) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_background: WindowBackgroundAppearance::Opaque,
-        window_decorations: Some(WindowDecorations::Client),
+        window_background: WindowBackgroundAppearance::Transparent,
+        // Framed means the compositor's own title bar, which is what lets the window be moved.
+        window_decorations: Some(match frameless {
+            true => WindowDecorations::Client,
+            false => WindowDecorations::Server,
+        }),
         window_min_size: Some(dimensions()),
         app_id: Some(config::flavor::Flavor::current().name().into()),
         titlebar: Some(TitlebarOptions {
@@ -144,8 +131,13 @@ fn open_window(kind: WindowKind, frameless: bool, cx: &mut App) -> Option<AnyWin
             cx.defer(restore_main);
             true
         });
-        let mini = cx.new(|cx| MiniWindow::new(frameless, window, cx));
-        cx.new(|cx| Root::new(mini, window, cx))
+        let mini = cx.new(|cx| MiniWindow::new(window, cx));
+        // The window draws its own rounded frame: no CSD shadow band squeezing it, no Root fill behind its corners.
+        cx.new(|cx| {
+            Root::new(mini, window, cx)
+                .bordered(false)
+                .bg(gpui_kit::transparent_black())
+        })
     })
     .map(|handle| handle.into())
     .ok()
@@ -172,7 +164,11 @@ pub fn open_mini(cx: &mut App) {
     // An always-on-top surface is a layer-shell one; a plain second window cannot ask to stay above.
     let prefs = store::layout(cx).player.clone();
     let frameless = prefs.mini_frameless;
-    let handle = open_window(overlay(), frameless, cx).or_else(|| {
+    // X11 takes a layer-shell kind without complaint and opens an unplaced plain window, so ask only Wayland.
+    let layer = (cx.compositor_name() == "Wayland")
+        .then(|| open_window(overlay(), frameless, cx))
+        .flatten();
+    let handle = layer.or_else(|| {
         tracing::info!("no layer shell for the mini player; opening a plain window instead");
         open_window(WindowKind::Normal, frameless, cx)
     });
